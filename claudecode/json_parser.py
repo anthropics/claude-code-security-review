@@ -9,6 +9,38 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _scan_balanced_objects(text, string_aware):
+    """Return the first balanced {...} span in text that parses as JSON, else None."""
+    brace_count = 0
+    json_start = -1
+    in_string = False
+    escaped = False
+    for i, char in enumerate(text):
+        if string_aware and brace_count > 0 and in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if string_aware and brace_count > 0 and char == '"':
+            in_string = True
+            continue
+        if char == '{':
+            if brace_count == 0:
+                json_start = i
+            brace_count += 1
+        elif char == '}':
+            brace_count -= 1
+            if brace_count == 0 and json_start != -1:
+                try:
+                    return json.loads(text[json_start:i + 1])
+                except json.JSONDecodeError:
+                    continue
+    return None
+
+
 def extract_json_from_text(text):
     """
     Extract JSON object from text, looking in various formats and locations.
@@ -33,25 +65,13 @@ def extract_json_from_text(text):
                 except json.JSONDecodeError:
                     continue
         
-        # If no JSON found in code blocks, try to find JSON objects anywhere in the text
-        # Find all potential JSON objects (looking for balanced braces)
-        brace_count = 0
-        json_start = -1
-        for i, char in enumerate(text):
-            if char == '{':
-                if brace_count == 0:
-                    json_start = i
-                brace_count += 1
-            elif char == '}':
-                brace_count -= 1
-                if brace_count == 0 and json_start != -1:
-                    # Found a complete JSON object
-                    potential_json = text[json_start:i+1]
-                    try:
-                        return json.loads(potential_json)
-                    except json.JSONDecodeError:
-                        # This wasn't valid JSON, continue looking
-                        continue
+        # If no JSON found in code blocks, try to find JSON objects anywhere in the text.
+        # First pass skips braces inside string values; the second is the plain
+        # brace count, kept so text with a stray quote still parses as before.
+        for string_aware in (True, False):
+            result = _scan_balanced_objects(text, string_aware)
+            if result is not None:
+                return result
     except Exception:
         pass
     
@@ -77,7 +97,7 @@ def parse_json_with_fallbacks(text, error_context=""):
     
     # Try extracting JSON from text
     extracted_json = extract_json_from_text(text)
-    if extracted_json:
+    if extracted_json is not None:
         return True, extracted_json
     
     # If all parsing failed, return error info
