@@ -9,6 +9,35 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def _find_object_end(text, start):
+    """Return the index of the brace closing the object that opens at ``start``.
+
+    Braces inside JSON string literals are ignored. Returns None when the
+    object is never closed.
+    """
+    depth = 0
+    in_string = False
+    escaped = False
+    for i in range(start, len(text)):
+        char = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == '{':
+            depth += 1
+        elif char == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
 def extract_json_from_text(text):
     """
     Extract JSON object from text, looking in various formats and locations.
@@ -33,25 +62,22 @@ def extract_json_from_text(text):
                 except json.JSONDecodeError:
                     continue
         
-        # If no JSON found in code blocks, try to find JSON objects anywhere in the text
-        # Find all potential JSON objects (looking for balanced braces)
-        brace_count = 0
-        json_start = -1
-        for i, char in enumerate(text):
-            if char == '{':
-                if brace_count == 0:
-                    json_start = i
-                brace_count += 1
-            elif char == '}':
-                brace_count -= 1
-                if brace_count == 0 and json_start != -1:
-                    # Found a complete JSON object
-                    potential_json = text[json_start:i+1]
-                    try:
-                        return json.loads(potential_json)
-                    except json.JSONDecodeError:
-                        # This wasn't valid JSON, continue looking
-                        continue
+        # If no JSON found in code blocks, try to find JSON objects anywhere in the text.
+        # The scan is string-aware, so braces inside string values (a code snippet such
+        # as "app.get('/', (req, res) => {") do not unbalance it, and a stray brace in
+        # surrounding prose does not stop it. A balanced but invalid object is skipped
+        # whole, so a fragment nested inside it is never returned on its own.
+        pos = text.find('{')
+        while pos != -1:
+            end = _find_object_end(text, pos)
+            if end is None:
+                # Unclosed brace (likely prose); try the next one.
+                pos = text.find('{', pos + 1)
+                continue
+            try:
+                return json.loads(text[pos:end + 1])
+            except json.JSONDecodeError:
+                pos = text.find('{', end + 1)
     except Exception:
         pass
     
