@@ -23,3 +23,4 @@ jobs:
           exclude-directories: "tests/vulnerable"
           claude-api-key: ${{ secrets.CLAUDE_API_KEY }}
           run-every-commit: true
+          claude-model: claude-opus-5-6
