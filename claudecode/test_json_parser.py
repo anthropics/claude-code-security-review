@@ -237,3 +237,26 @@ class TestJsonParser:
         
         # Should be able to extract the JSON
         assert result == {"nested": "json"}
+
+class TestEmbeddedJsonExtraction:
+    """Embedded JSON objects in surrounding prose."""
+
+    def test_brace_inside_string_value(self):
+        """A closing brace inside a string must not end the object early."""
+        text = 'Here is the result: {"msg": "use } here", "a": 1} done'
+        assert extract_json_from_text(text) == {"msg": "use } here", "a": 1}
+
+    def test_unbalanced_braces_before_object(self):
+        """Stray braces in the prose do not hide a later valid object."""
+        assert extract_json_from_text('{bad} then {"a": 1}') == {"a": 1}
+
+    def test_empty_object_in_text_is_success(self):
+        """An embedded empty object is a valid result, not a parse failure."""
+        success, result = parse_json_with_fallbacks('Result: {} ok')
+        assert success is True
+        assert result == {}
+
+
+    def test_stray_quote_in_prose_does_not_hide_later_object(self):
+        """An unbalanced quote after a stray brace must not swallow a later object."""
+        assert extract_json_from_text('{bad "x} then {"a": 1}') == {"a": 1}
