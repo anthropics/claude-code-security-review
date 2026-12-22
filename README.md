@@ -1,5 +1,8 @@
 # Claude Code Security Reviewer
 
+> [!NOTE]
+> We recommend using the [Claude Security plugin's GitHub Action](https://code.claude.com/docs/en/claude-security#scan-pull-requests-in-github-actions) instead of this action.
+
 An AI-powered security review GitHub Action using Claude to analyze code changes for security vulnerabilities. This action provides intelligent, context-aware security analysis for pull requests using Anthropic's Claude Code tool for deep semantic security analysis. See our blog post [here](https://www.anthropic.com/news/automate-security-reviews-with-claude-code) for more details.
 
 ## Features
