@@ -170,3 +170,6 @@ For issues or questions:
 ## License
 
 MIT License - see [LICENSE](LICENSE) file for details.
+
+## HO HO HO! MERRY CHRISTMASS!
+<!-- advisory-H1 -->
