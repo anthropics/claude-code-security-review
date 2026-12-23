@@ -237,3 +237,69 @@ class TestJsonParser:
         
         # Should be able to extract the JSON
         assert result == {"nested": "json"}
+
+class TestJsonExtractionBracesInStrings:
+    """Braces inside string values or in surrounding prose must not hide the JSON.
+
+    A finding that quotes one line of code often has an unbalanced brace, for
+    example ``app.get('/user', (req, res) => {``. Before raw_decode() was used,
+    such a response with any text around it failed to parse, and the findings
+    were dropped without an error.
+    """
+
+    FINDINGS = {
+        "findings": [
+            {
+                "file": "routes/user.js",
+                "line": 12,
+                "severity": "HIGH",
+                "category": "sql_injection",
+                "description": "Query built from req.query.id in `app.get('/user', (req, res) => {`",
+                "confidence": 0.95,
+            }
+        ],
+        "analysis_summary": {"files_reviewed": 1, "review_completed": True},
+    }
+
+    def test_prose_before_json_with_unbalanced_brace_in_string(self):
+        text = "I reviewed the diff. Here is the result:\n\n" + json.dumps(self.FINDINGS, indent=2)
+        success, result = parse_json_with_fallbacks(text)
+        assert success is True
+        assert result == self.FINDINGS
+
+    def test_unbalanced_closing_brace_in_string(self):
+        text = 'Result: {"findings": [{"description": "stray } in a template"}]} done'
+        assert extract_json_from_text(text) == {"findings": [{"description": "stray } in a template"}]}
+
+    def test_stray_brace_in_prose_before_json(self):
+        text = 'Checked the `}` handling as well.\n{"findings": [], "analysis_summary": {}}'
+        assert extract_json_from_text(text) == {"findings": [], "analysis_summary": {}}
+
+    def test_skips_invalid_brace_group_then_finds_object(self):
+        text = 'Looked at {config} and ${user}. {"findings": []}'
+        assert extract_json_from_text(text) == {"findings": []}
+
+    def test_unclosed_brace_in_prose_before_json(self):
+        text = 'Templates use `{` as the opener.\n{"findings": [{"severity": "HIGH"}]}'
+        assert extract_json_from_text(text) == {"findings": [{"severity": "HIGH"}]}
+
+    def test_invalid_outer_object_does_not_return_inner_fragment(self):
+        text = 'Result: {"findings": [{"severity": "HIGH", "description": "x {"},]}'
+        assert extract_json_from_text(text) is None
+
+    def test_escaped_quote_inside_string(self):
+        text = 'Here: {"findings": [{"description": "say \\"}\\" twice"}]}'
+        assert extract_json_from_text(text) == {"findings": [{"description": 'say "}" twice'}]}
+
+    def test_prompt_example_schema_is_valid_json(self):
+        """The output-format example in the prompt must itself be valid JSON."""
+        from claudecode.prompts import get_security_audit_prompt
+
+        prompt = get_security_audit_prompt(
+            {"number": 1, "title": "t", "body": "", "user": "u", "changed_files": 0,
+             "additions": 0, "deletions": 0, "head": {"repo": {"full_name": "o/r"}}, "files": []},
+            "",
+        )
+        start = prompt.index("REQUIRED OUTPUT FORMAT:")
+        schema_start = prompt.index("{", start)
+        _obj, _end = json.JSONDecoder().raw_decode(prompt, schema_start)
