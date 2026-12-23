@@ -1,5 +1,7 @@
 # Claude Code Security Reviewer
 
+[ **English** | [中文](README.zh.md) ]
+
 An AI-powered security review GitHub Action using Claude to analyze code changes for security vulnerabilities. This action provides intelligent, context-aware security analysis for pull requests using Anthropic's Claude Code tool for deep semantic security analysis. See our blog post [here](https://www.anthropic.com/news/automate-security-reviews-with-claude-code) for more details.
 
 ## Features
