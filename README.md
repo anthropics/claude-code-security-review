@@ -138,7 +138,7 @@ To run the security scanner locally against a specific PR, see the [evaluation f
 
 ## Claude Code Integration: /security-review Command 
 
-By default, Claude Code ships a `/security-review` [slash command](https://docs.anthropic.com/en/docs/claude-code/slash-commands) that provides the same security analysis capabilities as the GitHub Action workflow, but integrated directly into your Claude Code development environment. To use this, simply run `/security-review` to perform a comprehensive security review of all pending changes.
+By default, Claude Code ships a `/security-review` [slash command](https://docs.anthropic.com/en/docs/claude-code/slash-commands) that provides the same security analysis capabilities as the GitHub Action workflow, but integrated directly into your Claude Code development environment. To use this, simply run `/security-review` to perform a comprehensive security review of all pending changes. The command compares against `origin/HEAD` by default. Pass a branch, tag, or commit to use a different base, for example `/security-review upstream/main`.
 
 ### Customizing the Command
 

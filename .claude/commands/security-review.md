@@ -1,9 +1,18 @@
 ---
-allowed-tools: Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git show:*), Bash(git remote show:*), Read, Glob, Grep, LS, Task
+allowed-tools: Bash(git diff:*), Bash(git status:*), Bash(git log:*), Bash(git show:*), Bash(git rev-parse:*), Bash(git remote show:*), Read, Glob, Grep, LS, Task
 description: Complete a security review of the pending changes on the current branch
+argument-hint: [base-ref]
 ---
 
 You are a senior security engineer conducting a focused security review of the changes on this branch.
+
+The optional argument is the base ref to compare against. When it is omitted, the review uses `origin/HEAD`. The base ref may be a branch, tag, or commit, and it must already resolve to a commit. This command does not create or update remotes.
+
+BASE REF:
+
+```
+!`BASE_REF="$ARGUMENTS"; BASE_REF="${BASE_REF:-origin/HEAD}"; case "$BASE_REF" in -*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+-]*) echo "Invalid base ref: $BASE_REF"; exit 1 ;; esac; git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null || { echo "Base ref does not resolve to a commit: $BASE_REF"; exit 1; }; printf '%s\n' "$BASE_REF"`
+```
 
 GIT STATUS:
 
@@ -14,19 +23,19 @@ GIT STATUS:
 FILES MODIFIED:
 
 ```
-!`git diff --name-only origin/HEAD...`
+!`BASE_REF="$ARGUMENTS"; BASE_REF="${BASE_REF:-origin/HEAD}"; case "$BASE_REF" in -*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+-]*) echo "Invalid base ref: $BASE_REF"; exit 1 ;; esac; git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null || { echo "Base ref does not resolve to a commit: $BASE_REF"; exit 1; }; git diff --name-only "${BASE_REF}..."`
 ```
 
 COMMITS:
 
 ```
-!`git log --no-decorate origin/HEAD...`
+!`BASE_REF="$ARGUMENTS"; BASE_REF="${BASE_REF:-origin/HEAD}"; case "$BASE_REF" in -*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+-]*) echo "Invalid base ref: $BASE_REF"; exit 1 ;; esac; git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null || { echo "Base ref does not resolve to a commit: $BASE_REF"; exit 1; }; git log --no-decorate "${BASE_REF}..."`
 ```
 
 DIFF CONTENT:
 
 ```
-!`git diff --merge-base origin/HEAD`
+!`BASE_REF="$ARGUMENTS"; BASE_REF="${BASE_REF:-origin/HEAD}"; case "$BASE_REF" in -*|*[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/@+-]*) echo "Invalid base ref: $BASE_REF"; exit 1 ;; esac; git rev-parse --verify "${BASE_REF}^{commit}" >/dev/null || { echo "Base ref does not resolve to a commit: $BASE_REF"; exit 1; }; git diff --merge-base "$BASE_REF"`
 ```
 
 Review the complete diff above. This contains all code changes in the PR.
