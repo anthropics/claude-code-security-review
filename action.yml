@@ -158,7 +158,9 @@ runs:
       if: steps.claudecode-check.outputs.enable_claudecode == 'true'
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0 pinned to commit hash
       with:
-        node-version: '18'
+        # Current Claude Code CLI releases require Node 22+. Node 18 resolves
+        # npm install to 2.1.197, which cannot run current models.
+        node-version: '22'
     
     - name: Install dependencies
       shell: bash
@@ -169,6 +171,17 @@ runs:
         if [ "${{ steps.claudecode-check.outputs.enable_claudecode }}" == "true" ]; then
           pip install -r "$ACTION_PATH/claudecode/requirements.txt"
           npm install -g @anthropic-ai/claude-code
+          CLAUDE_VERSION_RAW=$(claude --version 2>/dev/null || true)
+          CLAUDE_VERSION=$(printf '%s\n' "$CLAUDE_VERSION_RAW" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          if [ -z "$CLAUDE_VERSION" ]; then
+            echo "::error::Claude Code CLI is not available after installation"
+            exit 1
+          fi
+          if ! python -c 'import sys; current=tuple(int(p) for p in sys.argv[1].split(".")); minimum=tuple(int(p) for p in sys.argv[2].split(".")); sys.exit(0 if current >= minimum else 1)' "$CLAUDE_VERSION" "2.1.280"; then
+            echo "::error::Claude Code CLI $CLAUDE_VERSION is too old; version 2.1.280 or newer is required"
+            exit 1
+          fi
+          echo "Claude Code CLI version: $CLAUDE_VERSION"
         fi
         sudo apt-get update && sudo apt-get install -y jq
         echo "::endgroup::"
@@ -196,6 +209,8 @@ runs:
         # Initialize outputs
         echo "findings_count=0" >> $GITHUB_OUTPUT
         echo "results_file=claudecode/claudecode-results.json" >> $GITHUB_OUTPUT
+        SCAN_FAILED=0
+        SCAN_FAILURE_REASON=""
         
         # Skip ClaudeCode if not a PR
         if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -242,25 +257,38 @@ runs:
         python -u claudecode/github_action_audit.py > claudecode/claudecode-results.json 2>claudecode/claudecode-error.log || CLAUDECODE_EXIT_CODE=$?
         
         if [ -n "$CLAUDECODE_EXIT_CODE" ]; then
-          echo "::warning::ClaudeCode exited with code $CLAUDECODE_EXIT_CODE"
+          echo "ClaudeCode exited with code $CLAUDECODE_EXIT_CODE"
         else
           echo "ClaudeCode scan completed successfully"
         fi
         
-        # Parse ClaudeCode results and count findings regardless of exit code
+        # Parse ClaudeCode results and count findings regardless of exit code.
+        # A non-zero audit exit is expected when HIGH findings are present, so
+        # completion is determined from the results file rather than that code.
         if [ -f claudecode/claudecode-results.json ]; then
           FILE_SIZE=$(wc -c < claudecode/claudecode-results.json)
           echo "ClaudeCode results file size: $FILE_SIZE bytes"
           
           # Check if file is empty or too small
           if [ "$FILE_SIZE" -lt 2 ]; then
-            echo "::warning::ClaudeCode results file is empty or invalid (size: $FILE_SIZE bytes)"
-            echo "::warning::ClaudeCode may have failed silently. Check claudecode-error.log"
+            echo "::error::ClaudeCode results file is empty or invalid (size: $FILE_SIZE bytes)"
+            echo "::error::ClaudeCode may have failed silently. Check claudecode-error.log"
             if [ -f claudecode/claudecode-error.log ]; then
               echo "Error log contents:"
               cat claudecode/claudecode-error.log
             fi
             echo "findings_count=0" >> $GITHUB_OUTPUT
+            SCAN_FAILED=1
+            SCAN_FAILURE_REASON="empty or invalid results file"
+          elif ! jq -e . claudecode/claudecode-results.json > /dev/null 2>&1; then
+            echo "::error::ClaudeCode results file is not valid JSON"
+            if [ -f claudecode/claudecode-error.log ]; then
+              echo "Error log contents:"
+              cat claudecode/claudecode-error.log
+            fi
+            echo "findings_count=0" >> $GITHUB_OUTPUT
+            SCAN_FAILED=1
+            SCAN_FAILURE_REASON="results file is not valid JSON"
           else
             echo "ClaudeCode results preview:"
             head -n 300 claudecode/claudecode-results.json || echo "Unable to preview results"
@@ -268,8 +296,10 @@ runs:
             # Check if the result is an error
             if jq -e '.error' claudecode/claudecode-results.json > /dev/null 2>&1; then
               ERROR_MSG=$(jq -r '.error' claudecode/claudecode-results.json)
-              echo "::warning::ClaudeCode error: $ERROR_MSG"
+              echo "::error::ClaudeCode error: $ERROR_MSG"
               echo "findings_count=0" >> $GITHUB_OUTPUT
+              SCAN_FAILED=1
+              SCAN_FAILURE_REASON="$ERROR_MSG"
             else
               # Use -r to get raw output and handle potential null/missing findings array
               CLAUDECODE_FINDINGS_COUNT=$(jq -r '.findings | if . == null then 0 else length end' claudecode/claudecode-results.json 2>/dev/null || echo "0")
@@ -282,12 +312,14 @@ runs:
             fi
           fi
         else
-          echo "::warning::ClaudeCode results file not found"
+          echo "::error::ClaudeCode results file not found"
           if [ -f claudecode/claudecode-error.log ]; then
             echo "Error log contents:"
             cat claudecode/claudecode-error.log
           fi
           echo "findings_count=0" >> $GITHUB_OUTPUT
+          SCAN_FAILED=1
+          SCAN_FAILURE_REASON="results file not found"
         fi
         
         # Always copy files to workspace root regardless of the outcome
@@ -300,6 +332,11 @@ runs:
         fi
         if [ -f claudecode/claudecode-error.log ]; then
           cp claudecode/claudecode-error.log ${{ github.workspace }}/claudecode-error.log || true
+        fi
+        
+        if [ "$SCAN_FAILED" -eq 1 ]; then
+          echo "::error::Security scan did not complete: $SCAN_FAILURE_REASON"
+          exit 1
         fi
         
         echo "::endgroup::"
