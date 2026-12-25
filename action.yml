@@ -171,6 +171,12 @@ runs:
           npm install -g @anthropic-ai/claude-code
         fi
         sudo apt-get update && sudo apt-get install -y jq
+        # Results parsing is entirely jq based. A missing jq currently looks
+        # like a clean scan, so fail here while the cause is still obvious.
+        if ! command -v jq >/dev/null 2>&1; then
+          echo "::error::jq is required to parse scan results but is not available after installation"
+          exit 1
+        fi
         echo "::endgroup::"
     
     - name: Run ClaudeCode scan
@@ -196,6 +202,8 @@ runs:
         # Initialize outputs
         echo "findings_count=0" >> $GITHUB_OUTPUT
         echo "results_file=claudecode/claudecode-results.json" >> $GITHUB_OUTPUT
+        SCAN_FAILED=0
+        SCAN_FAILURE_REASON=""
         
         # Skip ClaudeCode if not a PR
         if [ "${{ github.event_name }}" != "pull_request" ]; then
@@ -264,21 +272,43 @@ runs:
           else
             echo "ClaudeCode results preview:"
             head -n 300 claudecode/claudecode-results.json || echo "Unable to preview results"
-                        
+
+            if ! command -v jq >/dev/null 2>&1; then
+              echo "::error::jq is required to parse scan results but is not available"
+              echo "findings_count=0" >> $GITHUB_OUTPUT
+              SCAN_FAILED=1
+              SCAN_FAILURE_REASON="jq is not available"
+            elif ! jq -e . claudecode/claudecode-results.json > /dev/null 2>&1; then
+              echo "::error::Could not parse claudecode/claudecode-results.json with jq"
+              echo "Results file contents:"
+              cat claudecode/claudecode-results.json
+              echo "findings_count=0" >> $GITHUB_OUTPUT
+              SCAN_FAILED=1
+              SCAN_FAILURE_REASON="jq could not parse scan results"
             # Check if the result is an error
-            if jq -e '.error' claudecode/claudecode-results.json > /dev/null 2>&1; then
+            elif jq -e '.error' claudecode/claudecode-results.json > /dev/null 2>&1; then
               ERROR_MSG=$(jq -r '.error' claudecode/claudecode-results.json)
               echo "::warning::ClaudeCode error: $ERROR_MSG"
               echo "findings_count=0" >> $GITHUB_OUTPUT
             else
-              # Use -r to get raw output and handle potential null/missing findings array
-              CLAUDECODE_FINDINGS_COUNT=$(jq -r '.findings | if . == null then 0 else length end' claudecode/claudecode-results.json 2>/dev/null || echo "0")
-              echo "::debug::Extracted ClaudeCode findings count: $CLAUDECODE_FINDINGS_COUNT"
-              echo "findings_count=$CLAUDECODE_FINDINGS_COUNT" >> $GITHUB_OUTPUT
-              echo "ClaudeCode found $CLAUDECODE_FINDINGS_COUNT security issues"
-              
-              # Also create findings.json for PR comment script
-              jq '.findings // []' claudecode/claudecode-results.json > findings.json || echo '[]' > findings.json
+              # A jq failure here means the results could not be read. That is
+              # not the same as a clean scan, so do not fall back to zero.
+              if ! CLAUDECODE_FINDINGS_COUNT=$(jq -r '.findings | if . == null then 0 else length end' claudecode/claudecode-results.json); then
+                echo "::error::Could not read findings from claudecode/claudecode-results.json"
+                echo "Results file contents:"
+                cat claudecode/claudecode-results.json
+                SCAN_FAILED=1
+                SCAN_FAILURE_REASON="could not read findings count"
+              elif ! jq '.findings // []' claudecode/claudecode-results.json > findings.json; then
+                echo "::error::Could not extract findings array from claudecode/claudecode-results.json"
+                rm -f findings.json
+                SCAN_FAILED=1
+                SCAN_FAILURE_REASON="could not extract findings"
+              else
+                echo "::debug::Extracted ClaudeCode findings count: $CLAUDECODE_FINDINGS_COUNT"
+                echo "findings_count=$CLAUDECODE_FINDINGS_COUNT" >> $GITHUB_OUTPUT
+                echo "ClaudeCode found $CLAUDECODE_FINDINGS_COUNT security issues"
+              fi
             fi
           fi
         else
@@ -300,6 +330,11 @@ runs:
         fi
         if [ -f claudecode/claudecode-error.log ]; then
           cp claudecode/claudecode-error.log ${{ github.workspace }}/claudecode-error.log || true
+        fi
+
+        if [ "$SCAN_FAILED" -eq 1 ]; then
+          echo "::error::Security scan results could not be parsed: $SCAN_FAILURE_REASON"
+          exit 1
         fi
         
         echo "::endgroup::"
