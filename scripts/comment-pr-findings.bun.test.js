@@ -429,6 +429,52 @@ describe('comment-pr-findings.js', () => {
       expect(consoleLogSpy).toHaveBeenCalledWith('Created review with 8 inline comments');
     });
 
+    test.each([10, 15000])('should comment on findings beyond the first page of PR files (%d byte patches)', async (patchSize) => {
+      const mockPrFiles = Array.from({ length: 200 }, (_, i) => ({
+        filename: `file${i}.py`,
+        patch: '+'.repeat(patchSize)
+      }));
+      const mockFindings = [{ file: 'file199.py', line: 10, description: 'SQL injection' }];
+
+      readFileSyncSpy.mockImplementation((path) => {
+        if (path.includes('github-event.json')) {
+          return JSON.stringify({
+            pull_request: { number: 123, head: { sha: 'abc123' } }
+          });
+        }
+        if (path === 'findings.json') {
+          return JSON.stringify(mockFindings);
+        }
+      });
+
+      let capturedReviewData;
+      spawnSyncSpy.mockImplementation((cmd, args, options) => {
+        const endpoint = args[1];
+        if (endpoint.includes('/pulls/123/files')) {
+          const query = new URLSearchParams(endpoint.split('?')[1]);
+          const start = ((Number(query.get('page')) || 1) - 1) * 100;
+          const stdout = JSON.stringify(mockPrFiles.slice(start, start + 100));
+          // spawnSync fails when the output is larger than maxBuffer (1 MB by default)
+          if (stdout.length > (options.maxBuffer || 1024 * 1024)) {
+            return { error: new Error('spawnSync gh ENOBUFS') };
+          }
+          return { status: 0, stdout, stderr: '' };
+        }
+        if (endpoint.includes('/pulls/123/comments')) {
+          return { status: 0, stdout: '[]', stderr: '' };
+        }
+        if (endpoint.includes('/pulls/123/reviews') && args.includes('POST')) {
+          capturedReviewData = JSON.parse(options.input);
+        }
+        return { status: 0, stdout: '{}', stderr: '' };
+      });
+
+      await import('./comment-pr-findings.js');
+
+      expect(capturedReviewData).toBeDefined();
+      expect(capturedReviewData.comments.map(comment => comment.path)).toEqual(['file199.py']);
+    });
+
 
     test('should handle findings with all required fields', async () => {
       // Create a ClaudeCode finding with all fields

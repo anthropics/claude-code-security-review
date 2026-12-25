@@ -34,7 +34,9 @@ function ghApi(endpoint, method = 'GET', data = null) {
     const result = spawnSync('gh', args, {
       encoding: 'utf8',
       input: data ? JSON.stringify(data) : undefined,
-      stdio: ['pipe', 'pipe', 'pipe']
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // A page of 100 files with their patches can exceed the 1 MB default
+      maxBuffer: 64 * 1024 * 1024
     });
     
     if (result.error) {
@@ -105,7 +107,15 @@ async function run() {
     }
     
     // Get the PR diff to map file lines to diff positions
-    const prFiles = ghApi(`/repos/${context.repo.owner}/${context.repo.repo}/pulls/${context.issue.number}/files?per_page=100`);
+    // GitHub lists 100 files per page at most, and 3000 per PR
+    const prFiles = [];
+    for (let page = 1; page <= 30; page++) {
+      const pageFiles = ghApi(`/repos/${context.repo.owner}/${context.repo.repo}/pulls/${context.issue.number}/files?per_page=100&page=${page}`);
+      prFiles.push(...pageFiles);
+      if (pageFiles.length < 100) {
+        break;
+      }
+    }
     
     // Create a map of file paths to their diff information
     const fileMap = {};
