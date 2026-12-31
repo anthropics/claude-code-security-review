@@ -34,24 +34,17 @@ def extract_json_from_text(text):
                     continue
         
         # If no JSON found in code blocks, try to find JSON objects anywhere in the text
-        # Find all potential JSON objects (looking for balanced braces)
-        brace_count = 0
-        json_start = -1
-        for i, char in enumerate(text):
-            if char == '{':
-                if brace_count == 0:
-                    json_start = i
-                brace_count += 1
-            elif char == '}':
-                brace_count -= 1
-                if brace_count == 0 and json_start != -1:
-                    # Found a complete JSON object
-                    potential_json = text[json_start:i+1]
-                    try:
-                        return json.loads(potential_json)
-                    except json.JSONDecodeError:
-                        # This wasn't valid JSON, continue looking
-                        continue
+        decoder = json.JSONDecoder()
+        pos = 0
+        while True:
+            idx = text.find('{', pos)
+            if idx == -1:
+                break
+            try:
+                obj, _ = decoder.raw_decode(text, idx)
+                return obj
+            except json.JSONDecodeError:
+                pos = idx + 1
     except Exception:
         pass
     
@@ -77,7 +70,7 @@ def parse_json_with_fallbacks(text, error_context=""):
     
     # Try extracting JSON from text
     extracted_json = extract_json_from_text(text)
-    if extracted_json:
+    if extracted_json is not None:
         return True, extracted_json
     
     # If all parsing failed, return error info
